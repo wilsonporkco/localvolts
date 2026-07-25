@@ -98,18 +98,45 @@ function buildEmail(accountLabel) {
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
+
 exports.handler = async (event) => {
-  if (event.httpMethod === 'OPTIONS') return { statusCode: 200, body: '' };
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: CORS, body: '' };
 
   const apiKey  = process.env.SMTP2GO_API_KEY;
   const sender  = process.env.ALERT_FROM_EMAIL || process.env.SMTP2GO_SENDER;
 
   if (!apiKey || !sender) {
     console.error('[email-reminder] Missing SMTP2GO_API_KEY or ALERT_FROM_EMAIL env vars');
-    return { statusCode: 500, body: 'Email not configured' };
+    return { statusCode: 500, headers: CORS, body: JSON.stringify({ error: 'Email not configured' }) };
   }
 
-  // Load accounts from Supabase
+  // Test mode: POST from the settings page with a specific email
+  if (event.httpMethod === 'POST') {
+    let body = {};
+    try { body = JSON.parse(event.body || '{}'); } catch(e) {}
+    if (body.testMode && body.email) {
+      const acc = { email: body.email, label: body.label || '' };
+      try {
+        const res = await fetch(SMTP2GO_API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            api_key: apiKey, to: [acc.email], sender,
+            subject: '☀️ [TEST] LocalVolts monthly reminder',
+            html_body: buildEmail(acc.label)
+          })
+        });
+        const json = await res.json();
+        const ok = json.data && json.data.succeeded === 1;
+        return { statusCode: 200, headers: CORS, body: JSON.stringify({ sent: ok ? 1 : 0, ok, detail: json.data }) };
+      } catch(e) {
+        return { statusCode: 500, headers: CORS, body: JSON.stringify({ error: e.message }) };
+      }
+    }
+  }
+
+  // Scheduled run: load all accounts from Supabase and send to enabled ones
   let accounts = [];
   try {
     accounts = (await sbGet('lv_accounts')) || [];
