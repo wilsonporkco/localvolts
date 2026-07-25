@@ -1532,6 +1532,8 @@ function renderAccountRows() {
           '<label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text2);cursor:pointer;">' +
             '<input type="checkbox" id="acc-reminder-'+i+'" '+(acc.reminderEnabled?'checked':'')+' style="cursor:pointer;"> Enable (sends 26th each month)' +
           '</label>' +
+          '<button class="btn btn-ghost" style="padding:3px 10px;font-size:11px;" onclick="testReminderEmail('+i+')">Send test</button>' +
+          '<span id="acc-reminder-result-'+i+'" style="font-size:11px;display:none;"></span>' +
         '</div>' +
         '<div id="acc-test-'+i+'" style="font-family:var(--mono);font-size:11px;margin-top:4px;display:none;padding:6px 8px;background:var(--bg2,#f5f5f5);border-radius:4px;white-space:pre-wrap;word-break:break-all;"></div>' +
       '</div>';
@@ -1668,6 +1670,29 @@ function renderSidebarAccounts() {
       '</span>' +
     '</div>';
   }).join('');
+}
+
+async function testReminderEmail(i) {
+  var email = (document.getElementById('acc-email-'+i) || {value:''}).value.trim();
+  var label = (document.getElementById('acc-label-'+i) || {value:''}).value.trim();
+  var resultEl = document.getElementById('acc-reminder-result-'+i);
+  if (!email) { if (resultEl) { resultEl.style.display='inline'; resultEl.style.color='orange'; resultEl.textContent='Enter an email address first'; } return; }
+  if (resultEl) { resultEl.style.display='inline'; resultEl.style.color='var(--text3)'; resultEl.textContent='Sending…'; }
+  try {
+    var res = await fetch('/.netlify/functions/email-reminder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ testMode: true, email: email, label: label })
+    });
+    var json = await res.json();
+    if (resultEl) {
+      var ok = json.sent > 0 || json.ok;
+      resultEl.style.color = ok ? 'var(--green,#10b981)' : 'var(--red,#e55)';
+      resultEl.textContent = ok ? '✓ Test email sent to ' + email : '✗ Failed: ' + (json.error || JSON.stringify(json));
+    }
+  } catch(e) {
+    if (resultEl) { resultEl.style.color='var(--red,#e55)'; resultEl.textContent='✗ ' + e.message; }
+  }
 }
 
 async function testAccountAPI(i) {
