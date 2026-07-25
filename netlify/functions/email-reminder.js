@@ -125,7 +125,7 @@ exports.handler = async (event) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             api_key: apiKey, to: [acc.email], sender,
-            subject: '☀️ [TEST] LocalVolts monthly reminder',
+            subject: '☀️ LocalVolts Monthly Reminder',
             html_body: buildEmail(acc.label)
           })
         });
@@ -163,7 +163,7 @@ exports.handler = async (event) => {
           api_key:   apiKey,
           to:        [`${acc.label ? acc.label + ' <' + acc.email + '>' : acc.email}`],
           sender:    sender,
-          subject:   `☀️ Time to sell your solar — LocalVolts reminder`,
+          subject:   `☀️ LocalVolts Monthly Reminder`,
           html_body: buildEmail(acc.label || '')
         })
       });
