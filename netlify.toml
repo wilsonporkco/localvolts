@@ -12,3 +12,6 @@
 
 [functions."sigenergy"]
   timeout = 26
+
+[functions."email-reminder"]
+  schedule = "0 22 25 * *"

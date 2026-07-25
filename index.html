@@ -1526,6 +1526,13 @@ function renderAccountRows() {
           '<span style="font-family:var(--mono);font-size:11px;color:var(--text3);white-space:nowrap;">NMIs (manual):</span>' +
           '<input type="text" class="settings-input" style="width:300px;font-size:11px;" placeholder="e.g. 3120818117, 3053138318 (comma separated)" id="acc-nmis-'+i+'" value="'+escHtml((acc.nmis||[]).join(', '))+'">' +
         '</div>' +
+        '<div style="margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<span style="font-family:var(--mono);font-size:11px;color:var(--text3);white-space:nowrap;">Monthly reminder email:</span>' +
+          '<input type="email" class="settings-input" style="width:220px;font-size:11px;" placeholder="email@example.com" id="acc-email-'+i+'" value="'+escHtml(acc.email||'')+'">' +
+          '<label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text2);cursor:pointer;">' +
+            '<input type="checkbox" id="acc-reminder-'+i+'" '+(acc.reminderEnabled?'checked':'')+' style="cursor:pointer;"> Enable (sends 26th each month)' +
+          '</label>' +
+        '</div>' +
         '<div id="acc-test-'+i+'" style="font-family:var(--mono);font-size:11px;margin-top:4px;display:none;padding:6px 8px;background:var(--bg2,#f5f5f5);border-radius:4px;white-space:pre-wrap;word-break:break-all;"></div>' +
       '</div>';
     }).join('');
@@ -1551,10 +1558,12 @@ async function saveAccounts() {
     var nmiRaw = (document.getElementById('acc-nmis-'+i) || {value:''}).value;
     var nmis = nmiRaw.split(',').map(function(n){ return n.trim(); }).filter(Boolean);
     return {
-      label:   (document.getElementById('acc-label-'+i) || {value:''}).value.trim(),
-      partner: (document.getElementById('acc-partner-'+i) || {value:''}).value.trim(),
-      apikey:  (document.getElementById('acc-apikey-'+i) || {value:''}).value.trim(),
-      nmis:    nmis
+      label:           (document.getElementById('acc-label-'+i)   || {value:''}).value.trim(),
+      partner:         (document.getElementById('acc-partner-'+i) || {value:''}).value.trim(),
+      apikey:          (document.getElementById('acc-apikey-'+i)  || {value:''}).value.trim(),
+      nmis:            nmis,
+      email:           (document.getElementById('acc-email-'+i)   || {value:''}).value.trim(),
+      reminderEnabled: !!(document.getElementById('acc-reminder-'+i) || {}).checked
     };
   }).filter(function(a){ return a.partner || a.apikey; }); // drop empty rows
 
