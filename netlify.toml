@@ -15,3 +15,6 @@
 
 [functions."email-reminder"]
   schedule = "0 22 25 * *"
+
+[functions."refresh-daily"]
+  schedule = "0 2 * * *"
