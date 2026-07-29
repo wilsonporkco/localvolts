@@ -329,6 +329,19 @@ def main():
 
     print(f"\n  Total rows saved across all accounts: {grand_total}")
 
+    # Refresh lv_daily so today's data and quality changes appear immediately
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/rpc/refresh_lv_daily"
+        req = urllib.request.Request(url, data=b'{}', headers={
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+            "Content-Type": "application/json",
+        }, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            print(f"  lv_daily refreshed: HTTP {r.status}")
+    except Exception as e:
+        print(f"  WARNING: lv_daily refresh failed: {e}")
+
 
 def sweep_known_nmis(accounts, now):
     known = supabase_get_setting("lv_known_nmis") or []
