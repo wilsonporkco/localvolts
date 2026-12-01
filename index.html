@@ -4389,6 +4389,16 @@ async function loadBattPriceChart() {
       }
     });
     _battPriceChart = charts['battPrice'] || null;
+    // Show only :00 and :30 tick labels on x-axis
+    if (_battPriceChart) {
+      _battPriceChart.options.scales.x.ticks.maxTicksLimit = 999;
+      _battPriceChart.options.scales.x.ticks.autoSkip = false;
+      _battPriceChart.options.scales.x.ticks.callback = function(val, index) {
+        var label = _battPriceChart.data.labels[index] || '';
+        return (label.endsWith(':00') || label.endsWith(':30')) ? label : '';
+      };
+      _battPriceChart.update('none');
+    }
   } catch(e) { console.log('batt price chart error:', e.message); }
 }
 
