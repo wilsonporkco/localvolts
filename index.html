@@ -4900,28 +4900,94 @@ async function loadSolcastForecast() {
     var maxEst = Math.max.apply(null, upcoming.map(function(f){ return f.pv_estimate||0; }));
     if (maxEst < 0.1) maxEst = 0.1;
 
-    var bars = upcoming.map(function(f) {
-      var pct  = Math.round(((f.pv_estimate||0) / maxEst) * 100);
-      var t    = new Date(f.period_end);
-      var hhmm = t.toLocaleTimeString('en-AU', { hour:'2-digit', minute:'2-digit', timeZone:'Australia/Brisbane' });
-      var col  = pct > 60 ? '#f59e0b' : pct > 20 ? '#fcd34d' : '#e5e7eb';
-      return '<div style="display:flex;flex-direction:column;align-items:center;gap:2px;flex:1;">' +
-        '<div style="font-family:var(--mono);font-size:9px;color:var(--text2);">' + (f.pv_estimate||0).toFixed(1) + '</div>' +
-        '<div style="width:100%;height:' + Math.max(pct * 0.5, 2) + 'px;background:' + col + ';border-radius:2px;"></div>' +
-        '<div style="font-family:var(--mono);font-size:8px;color:var(--text3);">' + hhmm + '</div>' +
-        '</div>';
-    }).join('');
+    // Build SVG area chart showing 6am–4pm today (Brisbane time)
+    var W = 560, H = 80, PAD_L = 30, PAD_R = 8, PAD_T = 14, PAD_B = 18;
+    var chartW = W - PAD_L - PAD_R, chartH = H - PAD_T - PAD_B;
+
+    // Filter to today's daylight window (6am–4pm Brisbane = UTC+10)
+    var todayBris = new Date(now + 10*3600*1000);
+    var dayStr = todayBris.toISOString().slice(0,10); // YYYY-MM-DD in Brisbane
+    var dayStart = new Date(dayStr + 'T06:00:00+10:00').getTime();
+    var dayEnd   = new Date(dayStr + 'T16:00:00+10:00').getTime();
+    var daySpan  = dayEnd - dayStart;
+
+    var dayPeriods = cache.forecasts.filter(function(f) {
+      var t = new Date(f.period_end).getTime();
+      return t >= dayStart && t <= dayEnd;
+    });
+    if (!dayPeriods.length) dayPeriods = upcoming;
+
+    var peakKw = Math.max.apply(null, dayPeriods.map(function(f){ return f.pv_estimate||0; }));
+    if (peakKw < 0.5) peakKw = 0.5;
+
+    function xOf(isoStr) {
+      return PAD_L + ((new Date(isoStr).getTime() - dayStart) / daySpan) * chartW;
+    }
+    function yOf(kw) {
+      return PAD_T + chartH - (kw / peakKw) * chartH;
+    }
+
+    // Build area polygon points
+    var pts = dayPeriods.map(function(f) { return xOf(f.period_end) + ',' + yOf(f.pv_estimate||0); });
+    var firstX = xOf(dayPeriods[0].period_end);
+    var lastX  = xOf(dayPeriods[dayPeriods.length-1].period_end);
+    var areaPath = 'M' + firstX + ',' + (PAD_T+chartH) + ' ' +
+      dayPeriods.map(function(f){ return 'L' + xOf(f.period_end) + ',' + yOf(f.pv_estimate||0); }).join(' ') +
+      ' L' + lastX + ',' + (PAD_T+chartH) + ' Z';
+    var linePath = 'M' + dayPeriods.map(function(f){ return xOf(f.period_end) + ',' + yOf(f.pv_estimate||0); }).join(' L');
+
+    // Current time marker
+    var nowX = PAD_L + ((now - dayStart) / daySpan) * chartW;
+    var nowInWindow = now >= dayStart && now <= dayEnd;
+
+    // Solar skip threshold line
+    var threshY = yOf(autoSolarSkipThreshold);
+    var showThresh = autoSolarSkipEnabled && autoSolarSkipThreshold <= peakKw;
+
+    // Hour labels
+    var hourLabels = '';
+    for (var h = 6; h <= 16; h += 2) {
+      var hx = PAD_L + ((h - 6) / 10) * chartW;
+      var lbl = h < 12 ? h + 'am' : h === 12 ? '12pm' : (h-12) + 'pm';
+      hourLabels += '<text x="' + hx + '" y="' + (H-3) + '" font-size="8" fill="#9ca3af" text-anchor="middle" font-family="monospace">' + lbl + '</text>';
+    }
+
+    // Peak label
+    var peakPeriod = dayPeriods.reduce(function(a,b){ return (b.pv_estimate||0) > (a.pv_estimate||0) ? b : a; }, dayPeriods[0]);
+    var peakX = xOf(peakPeriod.period_end), peakY = yOf(peakPeriod.pv_estimate||0);
+
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:90px;">' +
+      '<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f59e0b" stop-opacity="0.5"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0.05"/></linearGradient></defs>' +
+      // Grid line at top
+      '<line x1="' + PAD_L + '" y1="' + PAD_T + '" x2="' + (W-PAD_R) + '" y2="' + PAD_T + '" stroke="#f3f4f6" stroke-width="1"/>' +
+      // Solar skip threshold dashed line
+      (showThresh ? '<line x1="' + PAD_L + '" y1="' + threshY + '" x2="' + (W-PAD_R) + '" y2="' + threshY + '" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4,3"/>' +
+        '<text x="' + (PAD_L+2) + '" y="' + (threshY-2) + '" font-size="8" fill="#d97706" font-family="monospace">' + autoSolarSkipThreshold + 'kW skip</text>' : '') +
+      // Area fill
+      '<path d="' + areaPath + '" fill="url(#sg)"/>' +
+      // Line
+      '<path d="' + linePath + '" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>' +
+      // Peak label
+      '<text x="' + peakX + '" y="' + (peakY - 4) + '" font-size="9" fill="#92400e" text-anchor="middle" font-family="monospace" font-weight="bold">' + (peakPeriod.pv_estimate||0).toFixed(1) + 'kW</text>' +
+      // Y axis label
+      '<text x="' + (PAD_L-2) + '" y="' + (PAD_T+chartH/2) + '" font-size="8" fill="#9ca3af" text-anchor="middle" font-family="monospace" transform="rotate(-90,' + (PAD_L-2) + ',' + (PAD_T+chartH/2) + ')">kW</text>' +
+      // Now line
+      (nowInWindow ? '<line x1="' + nowX + '" y1="' + PAD_T + '" x2="' + nowX + '" y2="' + (PAD_T+chartH) + '" stroke="#6b7280" stroke-width="1" stroke-dasharray="3,2"/>' +
+        '<text x="' + nowX + '" y="' + (PAD_T-2) + '" font-size="8" fill="#6b7280" text-anchor="middle" font-family="monospace">now</text>' : '') +
+      // Hour labels
+      hourLabels +
+      '</svg>';
 
     var skipNote = autoSolarSkipEnabled
       ? (avg2h >= autoSolarSkipThreshold
-          ? '<span style="color:#d97706;font-weight:600;">☀️ Solar skip active — avg ' + avg2h.toFixed(1) + ' kW ≥ ' + autoSolarSkipThreshold + ' kW threshold</span>'
-          : '<span style="color:var(--text3)">Solar avg ' + avg2h.toFixed(1) + ' kW (skip triggers at ≥ ' + autoSolarSkipThreshold + ' kW)</span>')
-      : '<span style="color:var(--text3)">Solar skip disabled</span>';
+          ? '<span style="color:#d97706;font-weight:600;">☀️ Skip active — avg next 2h: ' + avg2h.toFixed(1) + ' kW ≥ ' + autoSolarSkipThreshold + ' kW</span>'
+          : '<span style="color:var(--text3)">Next 2h avg: ' + avg2h.toFixed(1) + ' kW · skip triggers at ≥ ' + autoSolarSkipThreshold + ' kW</span>')
+      : '<span style="color:var(--text3)">Next 2h avg: ' + avg2h.toFixed(1) + ' kW · solar skip disabled</span>';
 
     el.innerHTML =
-      '<div style="font-family:var(--mono);font-size:9px;letter-spacing:0.08em;color:var(--text3);text-transform:uppercase;margin-bottom:6px;">☀️ Solar forecast — next 4 hours · updated ' + ageMin + 'min ago</div>' +
-      '<div style="display:flex;align-items:flex-end;gap:4px;height:52px;margin-bottom:6px;">' + bars + '</div>' +
-      '<div style="font-family:var(--mono);font-size:10px;">' + skipNote + '</div>';
+      '<div style="font-family:var(--mono);font-size:9px;letter-spacing:0.08em;color:var(--text3);text-transform:uppercase;margin-bottom:4px;">Today\'s solar forecast · updated ' + ageMin + 'min ago</div>' +
+      svg +
+      '<div style="font-family:var(--mono);font-size:10px;margin-top:4px;">' + skipNote + '</div>';
   } catch(e) {
     if (el) el.innerHTML = '<span style="color:var(--text3)">Solar forecast unavailable</span>';
   }
