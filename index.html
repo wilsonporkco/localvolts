@@ -5090,20 +5090,22 @@ async function checkAutoRule() {
   }
 
   try {
-    // Use GET + credentials, matching the pattern used across the rest of the dashboard
-    var acc = lvAccounts[lvActiveIdx] || lvAccounts[0] || {};
-    var p   = { NMI: nmi };
-    if (acc.apikey)  p._apikey  = acc.apikey;
-    if (acc.partner) p._partner = acc.partner;
-    var res  = await fetch(PROXY + '?' + new URLSearchParams(p).toString());
-    var _rawText = await res.text();
-    var data;
-    try { data = JSON.parse(_rawText); } catch(e) {
-      throw new Error('Pricing temporarily unavailable (HTTP ' + res.status + ') — will retry automatically');
-    }
-    if (!res.ok) throw new Error((data && (data.message || data.error)) || 'HTTP ' + res.status);
-    if (!Array.isArray(data) || !data.length) throw new Error('no price data for NMI ' + nmi);
-    var row         = data.find(function(r){ return r.NMI === nmi; }) || data[0];
+    // Try all accounts in parallel to find the one that has this NMI's price data
+    var accts = lvAccounts.length ? lvAccounts : [{}];
+    var allResults = await Promise.all(accts.map(async function(acc) {
+      try {
+        var p = { NMI: nmi };
+        if (acc.apikey)  p._apikey  = acc.apikey;
+        if (acc.partner) p._partner = acc.partner;
+        var r = await fetch(PROXY + '?' + new URLSearchParams(p).toString());
+        if (!r.ok) return null;
+        var d = await r.json();
+        if (!Array.isArray(d)) return null;
+        return d.find(function(row){ return row.NMI === nmi && row.costsAllVarRate != null; }) || null;
+      } catch(e) { return null; }
+    }));
+    var row = allResults.find(function(r){ return r != null; });
+    if (!row) throw new Error('no price data for NMI ' + nmi);
     var importPrice = parseFloat(row.costsAllVarRate);
     var exportPrice = parseFloat(row.earningsAllVarRate);
     if (isNaN(importPrice)) throw new Error('price field unavailable');
