@@ -4406,10 +4406,7 @@ async function loadBattPriceChart() {
       _battPriceChart.options.scales.x.ticks.autoSkip = false;
       _battPriceChart.options.scales.x.ticks.maxRotation = 0;
       _battPriceChart.options.scales.x.ticks.minRotation = 0;
-      _battPriceChart.options.scales.x.ticks.callback = function(val, index) {
-        var label = _battPriceChart.data.labels[index] || '';
-        return (label.includes(':00') || label.includes(':30')) ? label : '';
-      };
+      _battPriceChart.options.scales.x.ticks.callback = function() { return ''; };
       _battPriceChart.update('none');
     }
   } catch(e) { console.log('batt price chart error:', e.message); }
