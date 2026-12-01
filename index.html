@@ -4395,7 +4395,7 @@ async function loadBattPriceChart() {
       _battPriceChart.options.scales.x.ticks.autoSkip = false;
       _battPriceChart.options.scales.x.ticks.callback = function(val, index) {
         var label = _battPriceChart.data.labels[index] || '';
-        return (label.endsWith(':00') || label.endsWith(':30')) ? label : '';
+        return (label.includes(':00') || label.includes(':30')) ? label : '';
       };
       _battPriceChart.update('none');
     }
