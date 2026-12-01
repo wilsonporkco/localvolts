@@ -4357,34 +4357,28 @@ async function loadBattPriceChart() {
     var data = allData.find(function(d){ return d != null; });
     if (!data) return;
 
-    // Sort ascending, then take a window: now-2h to now+12h
-    var now     = Date.now();
+    // Sort ascending then take window: 2h ago → 12h ahead
+    var now      = Date.now();
     var winStart = now - 2 * 3600000;
     var winEnd   = now + 12 * 3600000;
-    var window_ = data
-      .filter(function(r) {
-        var ts = new Date(r.intervalEnd || r.intervalDatetime || '').getTime();
-        return ts >= winStart && ts <= winEnd;
-      })
+    var slice_ = data
       .sort(function(a, b) {
         return new Date(a.intervalEnd||a.intervalDatetime||'').getTime() -
                new Date(b.intervalEnd||b.intervalDatetime||'').getTime();
+      })
+      .filter(function(r) {
+        var ts = new Date(r.intervalEnd || r.intervalDatetime || '').getTime();
+        return ts >= winStart && ts <= winEnd;
       });
 
-    if (!window_.length) return;
+    if (!slice_.length) return;
 
-    var labels = window_.map(function(r) {
+    var labels = slice_.map(function(r) {
       var ts = r.intervalEnd || r.intervalDatetime || '';
       return new Date(ts).toLocaleTimeString('en-AU', { hour:'2-digit', minute:'2-digit', timeZone:'Australia/Brisbane' });
     });
-    var costs = window_.map(function(r) { var v=parseFloat(r.costsAllVarRate);    return isNaN(v)?null:v; });
-    var earn  = window_.map(function(r) { var v=parseFloat(r.earningsAllVarRate); return isNaN(v)?null:v; });
-
-    // Mark current-time index for annotation
-    var nowIdx = window_.reduce(function(best, r, i) {
-      var ts = new Date(r.intervalEnd||r.intervalDatetime||'').getTime();
-      return Math.abs(ts - now) < Math.abs(new Date(window_[best].intervalEnd||window_[best].intervalDatetime||'').getTime() - now) ? i : best;
-    }, 0);
+    var costs = slice_.map(function(r) { var v=parseFloat(r.costsAllVarRate);    return isNaN(v)?null:v; });
+    var earn  = slice_.map(function(r) { var v=parseFloat(r.earningsAllVarRate); return isNaN(v)?null:v; });
 
     if (_battPriceChart) { _battPriceChart.destroy(); _battPriceChart = null; }
     mkChart('batt-price-chart', 'battPrice', 'line', labels, [
@@ -4416,16 +4410,6 @@ async function loadBattPriceChart() {
       _battPriceChart.options.scales.x.ticks.callback = function(val, index) {
         var label = _battPriceChart.data.labels[index] || '';
         return (label.includes(':00') || label.includes(':30')) ? label : '';
-      };
-      // "Now" vertical line annotation
-      _battPriceChart.options.plugins.annotation = {
-        annotations: {
-          nowLine: {
-            type: 'line', scaleID: 'x', value: nowIdx,
-            borderColor: 'rgba(100,116,139,0.6)', borderWidth: 1, borderDash: [4,3],
-            label: { content: 'now', display: true, position: 'start', color: '#94a3b8', font: { size: 9 } }
-          }
-        }
       };
       _battPriceChart.update('none');
     }
