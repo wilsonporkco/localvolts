@@ -198,12 +198,14 @@ async function getLvPrices(nmi) {
   const res  = await fetch(`${LV_PROXY_URL}?NMI=${encodeURIComponent(nmi)}`);
   if (!res.ok) throw new Error(`LocalVolts proxy returned ${res.status}`);
   const data = await res.json();
-  const row  = (Array.isArray(data) ? data : []).find(r => r.NMI === nmi) || data[0];
+  // Filter out error stubs (rows with no NMI field) — same fix as apiFetch deduplication
+  const rows = Array.isArray(data) ? data.filter(r => r.NMI) : [];
+  const row  = rows.find(r => r.NMI === nmi) || rows[0];
   if (!row) throw new Error('No price data returned for NMI ' + nmi);
-  return {
-    importPrice: parseFloat(row.costsAllVarRate),
-    exportPrice: parseFloat(row.earningsAllVarRate)
-  };
+  const importPrice = parseFloat(row.costsAllVarRate);
+  const exportPrice = parseFloat(row.earningsAllVarRate);
+  if (isNaN(importPrice)) throw new Error('price field unavailable');
+  return { importPrice, exportPrice };
 }
 
 // ── Main handler ─────────────────────────────────────────────────────────────
