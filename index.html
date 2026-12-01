@@ -4340,12 +4340,11 @@ async function loadBattPriceChart() {
     if (!nmi) return;
 
     // Try all accounts in parallel to find one that has forecast data for this NMI
+    // No date params — API returns current + future forecast intervals by default
     var accts = lvAccounts.length ? lvAccounts : [{}];
     var allData = await Promise.all(accts.map(async function(acc) {
       try {
-        // Fetch yesterday + today to get a wide window of past + forecast data
-        var yesterday = new Date(Date.now() - 86400000).toISOString().slice(0,10);
-        var p = { NMI: nmi, from: yesterday };
+        var p = { NMI: nmi };
         if (acc.apikey)  p._apikey  = acc.apikey;
         if (acc.partner) p._partner = acc.partner;
         var r = await fetch(PROXY + '?' + new URLSearchParams(p).toString());
@@ -4357,9 +4356,9 @@ async function loadBattPriceChart() {
     var data = allData.find(function(d){ return d != null; });
     if (!data) return;
 
-    // Sort ascending then take window: 2h ago → 12h ahead
+    // Sort ascending then take window: 30min ago → 12h ahead
     var now      = Date.now();
-    var winStart = now - 2 * 3600000;
+    var winStart = now - 30 * 60000;
     var winEnd   = now + 12 * 3600000;
     var slice_ = data
       .sort(function(a, b) {
