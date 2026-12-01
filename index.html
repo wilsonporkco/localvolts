@@ -1013,6 +1013,23 @@ body { font-family: var(--font); background: var(--bg); color: var(--text); min-
               </div>
             </div>
 
+            <!-- ── Solar skip rule ── -->
+            <div style="font-family:var(--mono);font-size:9px;letter-spacing:0.08em;color:var(--text3);text-transform:uppercase;margin-bottom:8px;padding-bottom:5px;border-bottom:1px solid #f0f0f0;">☀️ Solar skip — pause grid charge</div>
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;color:var(--text);cursor:pointer;">
+                <input type="checkbox" id="rule-solar-skip-enabled" onchange="saveRuleSettings();loadSolcastForecast();" style="width:14px;height:14px;cursor:pointer;">
+                Skip grid charge when solar forecast ≥
+              </label>
+              <div style="display:flex;align-items:center;gap:5px;">
+                <input type="number" id="rule-solar-skip-kw" value="2" min="0.1" max="20" step="0.1" style="width:60px;padding:5px 8px;border:1px solid #e5e7eb;border-radius:7px;font-family:var(--mono);font-size:13px;background:#fff;color:var(--text);outline:none;" onchange="saveRuleSettings();loadSolcastForecast();">
+                <span style="font-family:var(--mono);font-size:11px;color:var(--text3);">kW (avg next 2h)</span>
+              </div>
+            </div>
+            <!-- Solar forecast strip -->
+            <div id="solar-forecast-strip" style="background:var(--surface2);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-family:var(--mono);font-size:11px;">
+              <span style="color:var(--text3);">Loading solar forecast…</span>
+            </div>
+
             <!-- Status row — shows live import + export prices -->
             <div style="background:var(--surface2);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:11px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px;">
               <div>
@@ -4546,7 +4563,7 @@ function _activateAutoMode() {
   if (!autoRuleEnabled) {
     autoRuleEnabled = true;
     var _sys = sigenSystems.find(function(s){ return s.systemId === sigenActiveSystemId; }) || sigenSystems[0] || {};
-    sbSettingsSave('batt_rules', { enabled: true, threshold: autoRuleThreshold, minSoc: autoRuleMinSoc, maxSoc: autoRuleMaxSoc, sellThreshold: autoSellThreshold, sellMinSoc: autoSellMinSoc, sellStopSoc: autoSellStopSoc, chargeKw: autoChargeKw, sellKw: autoSellKw, systemId: _sys.systemId||'', nmi: resolveBattNmi() });
+    sbSettingsSave('batt_rules', { enabled: true, threshold: autoRuleThreshold, minSoc: autoRuleMinSoc, maxSoc: autoRuleMaxSoc, sellThreshold: autoSellThreshold, sellMinSoc: autoSellMinSoc, sellStopSoc: autoSellStopSoc, chargeKw: autoChargeKw, sellKw: autoSellKw, solarSkipEnabled: autoSolarSkipEnabled, solarSkipThreshold: autoSolarSkipThreshold, systemId: _sys.systemId||'', nmi: resolveBattNmi() });
     try { localStorage.setItem('batt_rule_enabled','true'); } catch(e){}
     updateRuleToggleUI();
     startAutoRuleTimer();
@@ -4572,7 +4589,7 @@ async function _setBatteryMode(mode) {
   if (autoRuleEnabled) {
     autoRuleEnabled = false;
     var _sys2 = sigenSystems.find(function(s){ return s.systemId === sigenActiveSystemId; }) || sigenSystems[0] || {};
-    sbSettingsSave('batt_rules', { enabled: false, threshold: autoRuleThreshold, minSoc: autoRuleMinSoc, maxSoc: autoRuleMaxSoc, sellThreshold: autoSellThreshold, sellMinSoc: autoSellMinSoc, sellStopSoc: autoSellStopSoc, chargeKw: autoChargeKw, sellKw: autoSellKw, systemId: _sys2.systemId||'', nmi: resolveBattNmi() });
+    sbSettingsSave('batt_rules', { enabled: false, threshold: autoRuleThreshold, minSoc: autoRuleMinSoc, maxSoc: autoRuleMaxSoc, sellThreshold: autoSellThreshold, sellMinSoc: autoSellMinSoc, sellStopSoc: autoSellStopSoc, chargeKw: autoChargeKw, sellKw: autoSellKw, solarSkipEnabled: autoSolarSkipEnabled, solarSkipThreshold: autoSolarSkipThreshold, systemId: _sys2.systemId||'', nmi: resolveBattNmi() });
     try { localStorage.setItem('batt_rule_enabled','false'); } catch(e){}
     updateRuleToggleUI();
     stopAutoRuleTimer();
@@ -4697,6 +4714,8 @@ var autoSellMinSoc       = 20;   // % — only sell if SOC is above this (to sta
 var autoSellStopSoc      = 20;   // % — stop selling if SOC drops to this
 var autoChargeKw         = null; // kW — null = use inverter max
 var autoSellKw           = null; // kW — null = use inverter max
+var autoSolarSkipEnabled = false;// skip grid charge when solar forecast is high
+var autoSolarSkipThreshold = 2;  // kW — skip grid charge if forecast avg ≥ this
 var autoRuleTimer        = null;
 var lastCheckedSoc       = null; // updated by loadBattery()
 var battNmiCache         = '';   // last known good NMI for batt_rules — never overwrite with blank
@@ -4725,8 +4744,10 @@ async function loadRuleSettings() {
       autoSellThreshold = parseFloat(remote.sellThreshold ?? 20);
       autoSellMinSoc    = parseFloat(remote.sellMinSoc    ?? 20);
       autoSellStopSoc   = parseFloat(remote.sellStopSoc   ?? 20);
-      autoChargeKw      = remote.chargeKw != null ? parseFloat(remote.chargeKw) : null;
-      autoSellKw        = remote.sellKw   != null ? parseFloat(remote.sellKw)   : null;
+      autoChargeKw           = remote.chargeKw != null ? parseFloat(remote.chargeKw) : null;
+      autoSellKw             = remote.sellKw   != null ? parseFloat(remote.sellKw)   : null;
+      autoSolarSkipEnabled   = !!remote.solarSkipEnabled;
+      autoSolarSkipThreshold = parseFloat(remote.solarSkipThreshold ?? 2);
       if (remote.nmi) battNmiCache = String(remote.nmi);
       // Sync NMI from batt_rules back into sigenSystems so System Info panel shows it
       if (remote.systemId && remote.nmi) {
@@ -4751,11 +4772,14 @@ async function loadRuleSettings() {
       autoSellThreshold = 20;
       autoSellMinSoc    = 20;
       autoSellStopSoc   = 20;
-      autoChargeKw      = null;
-      autoSellKw        = null;
+      autoChargeKw           = null;
+      autoSellKw             = null;
+      autoSolarSkipEnabled   = false;
+      autoSolarSkipThreshold = 2;
     }
   } catch(e) {}
   renderRuleUI();
+  loadSolcastForecast();
   if (autoRuleEnabled) startAutoRuleTimer();
   checkAutoRule(); // always fetch price on panel open, regardless of enabled state
 }
@@ -4769,25 +4793,29 @@ async function saveRuleSettings() {
   autoSellStopSoc   = parseFloat((document.getElementById('rule-sell-min-stop')||{value:'20'}).value)     || 20;
   var chargeKwRaw   = (document.getElementById('rule-charge-kw')||{value:''}).value;
   var sellKwRaw     = (document.getElementById('rule-sell-kw')||{value:''}).value;
-  autoChargeKw      = chargeKwRaw !== '' ? (parseFloat(chargeKwRaw) || null) : null;
-  autoSellKw        = sellKwRaw   !== '' ? (parseFloat(sellKwRaw)   || null) : null;
+  autoChargeKw           = chargeKwRaw !== '' ? (parseFloat(chargeKwRaw) || null) : null;
+  autoSellKw             = sellKwRaw   !== '' ? (parseFloat(sellKwRaw)   || null) : null;
+  autoSolarSkipEnabled   = !!(document.getElementById('rule-solar-skip-enabled')||{}).checked;
+  autoSolarSkipThreshold = parseFloat((document.getElementById('rule-solar-skip-kw')||{value:'2'}).value) || 2;
 
   // Include systemId + nmi so the scheduled function (battery-auto.js) knows what to control
   var activeSystemId = sigenActiveSystemId || (sigenSystems.length ? sigenSystems[0].systemId : '');
   var activeNmi      = resolveBattNmi();
 
   var payload = {
-    enabled:       autoRuleEnabled,
-    threshold:     autoRuleThreshold,
-    minSoc:        autoRuleMinSoc,
-    maxSoc:        autoRuleMaxSoc,
-    sellThreshold: autoSellThreshold,
-    sellMinSoc:    autoSellMinSoc,
-    sellStopSoc:   autoSellStopSoc,
-    chargeKw:      autoChargeKw,
-    sellKw:        autoSellKw,
-    systemId:      activeSystemId,
-    nmi:           activeNmi
+    enabled:             autoRuleEnabled,
+    threshold:           autoRuleThreshold,
+    minSoc:              autoRuleMinSoc,
+    maxSoc:              autoRuleMaxSoc,
+    sellThreshold:       autoSellThreshold,
+    sellMinSoc:          autoSellMinSoc,
+    sellStopSoc:         autoSellStopSoc,
+    chargeKw:            autoChargeKw,
+    sellKw:              autoSellKw,
+    solarSkipEnabled:    autoSolarSkipEnabled,
+    solarSkipThreshold:  autoSolarSkipThreshold,
+    systemId:            activeSystemId,
+    nmi:                 activeNmi
   };
   // Save to Supabase only (source of truth for scheduled function + all devices)
   sbSettingsSave('batt_rules', payload);
@@ -4804,12 +4832,15 @@ function renderRuleUI() {
     'rule-sell-min-soc':    autoSellMinSoc,
     'rule-sell-min-stop':   autoSellStopSoc,
     'rule-charge-kw':       autoChargeKw,
-    'rule-sell-kw':         autoSellKw
+    'rule-sell-kw':         autoSellKw,
+    'rule-solar-skip-kw':   autoSolarSkipThreshold
   };
   Object.keys(fields).forEach(function(id) {
     var el = document.getElementById(id);
     if (el && fields[id] !== null && fields[id] !== undefined) el.value = fields[id];
   });
+  var solarCb = document.getElementById('rule-solar-skip-enabled');
+  if (solarCb) solarCb.checked = autoSolarSkipEnabled;
   updateRuleToggleUI();
   updateRuleThresholdDisplay();
 }
@@ -4819,12 +4850,72 @@ function updateRuleThresholdDisplay() {
   if (el) el.innerHTML = 'Buy ≤ ' + autoRuleThreshold.toFixed(1) + ' c/kWh<br>Sell ≥ ' + autoSellThreshold.toFixed(1) + ' c/kWh';
 }
 
+// ── Solcast solar forecast ────────────────────────────────────────────────────
+async function loadSolcastForecast() {
+  var el = document.getElementById('solar-forecast-strip');
+  if (!el) return;
+  try {
+    // Read cached forecast from Supabase (battery-auto.js refreshes it every 3h)
+    var cache = await sbSettingsLoad('solcast_cache');
+    if (!cache || !cache.forecasts || !cache.forecasts.length) {
+      el.innerHTML = '<span style="color:var(--text3)">No solar forecast cached yet — will appear after next battery-auto run</span>';
+      return;
+    }
+    var now = Date.now();
+    var fetchedAt = new Date(cache.fetchedAt || 0).getTime();
+    var ageMin = Math.round((now - fetchedAt) / 60000);
+
+    // Find forecast periods starting from now
+    var upcoming = cache.forecasts.filter(function(f) {
+      return new Date(f.period_end).getTime() > now;
+    }).slice(0, 8); // next 4 hours (8 × 30min)
+
+    if (!upcoming.length) {
+      el.innerHTML = '<span style="color:var(--text3)">No upcoming forecast periods</span>';
+      return;
+    }
+
+    // Average over next 2 hours (4 periods)
+    var next2h = upcoming.slice(0, 4);
+    var avg2h  = next2h.reduce(function(s,f){ return s + (f.pv_estimate||0); }, 0) / next2h.length;
+
+    // Build bar chart
+    var maxEst = Math.max.apply(null, upcoming.map(function(f){ return f.pv_estimate||0; }));
+    if (maxEst < 0.1) maxEst = 0.1;
+
+    var bars = upcoming.map(function(f) {
+      var pct  = Math.round(((f.pv_estimate||0) / maxEst) * 100);
+      var t    = new Date(f.period_end);
+      var hhmm = t.toLocaleTimeString('en-AU', { hour:'2-digit', minute:'2-digit', timeZone:'Australia/Brisbane' });
+      var col  = pct > 60 ? '#f59e0b' : pct > 20 ? '#fcd34d' : '#e5e7eb';
+      return '<div style="display:flex;flex-direction:column;align-items:center;gap:2px;flex:1;">' +
+        '<div style="font-family:var(--mono);font-size:9px;color:var(--text2);">' + (f.pv_estimate||0).toFixed(1) + '</div>' +
+        '<div style="width:100%;height:' + Math.max(pct * 0.5, 2) + 'px;background:' + col + ';border-radius:2px;"></div>' +
+        '<div style="font-family:var(--mono);font-size:8px;color:var(--text3);">' + hhmm + '</div>' +
+        '</div>';
+    }).join('');
+
+    var skipNote = autoSolarSkipEnabled
+      ? (avg2h >= autoSolarSkipThreshold
+          ? '<span style="color:#d97706;font-weight:600;">☀️ Solar skip active — avg ' + avg2h.toFixed(1) + ' kW ≥ ' + autoSolarSkipThreshold + ' kW threshold</span>'
+          : '<span style="color:var(--text3)">Solar avg ' + avg2h.toFixed(1) + ' kW (skip triggers at ≥ ' + autoSolarSkipThreshold + ' kW)</span>')
+      : '<span style="color:var(--text3)">Solar skip disabled</span>';
+
+    el.innerHTML =
+      '<div style="font-family:var(--mono);font-size:9px;letter-spacing:0.08em;color:var(--text3);text-transform:uppercase;margin-bottom:6px;">☀️ Solar forecast — next 4 hours · updated ' + ageMin + 'min ago</div>' +
+      '<div style="display:flex;align-items:flex-end;gap:4px;height:52px;margin-bottom:6px;">' + bars + '</div>' +
+      '<div style="font-family:var(--mono);font-size:10px;">' + skipNote + '</div>';
+  } catch(e) {
+    if (el) el.innerHTML = '<span style="color:var(--text3)">Solar forecast unavailable</span>';
+  }
+}
+
 function toggleAutoRule() { requireBatteryPin(_toggleAutoRule); }
 function _toggleAutoRule() {
   autoRuleEnabled = !autoRuleEnabled;
   // Persist toggle state online (include systemId + nmi so scheduled function has everything it needs)
   var _sys = sigenSystems.find(function(s){ return s.systemId === sigenActiveSystemId; }) || sigenSystems[0] || {};
-  sbSettingsSave('batt_rules', { enabled: autoRuleEnabled, threshold: autoRuleThreshold, minSoc: autoRuleMinSoc, maxSoc: autoRuleMaxSoc, sellThreshold: autoSellThreshold, sellMinSoc: autoSellMinSoc, sellStopSoc: autoSellStopSoc, chargeKw: autoChargeKw, sellKw: autoSellKw, systemId: _sys.systemId||'', nmi: resolveBattNmi() });
+  sbSettingsSave('batt_rules', { enabled: autoRuleEnabled, threshold: autoRuleThreshold, minSoc: autoRuleMinSoc, maxSoc: autoRuleMaxSoc, sellThreshold: autoSellThreshold, sellMinSoc: autoSellMinSoc, sellStopSoc: autoSellStopSoc, chargeKw: autoChargeKw, sellKw: autoSellKw, solarSkipEnabled: autoSolarSkipEnabled, solarSkipThreshold: autoSolarSkipThreshold, systemId: _sys.systemId||'', nmi: resolveBattNmi() });
   updateRuleToggleUI();
   updateModeTiles(autoRuleEnabled ? 'auto' : null);
   if (autoRuleEnabled) {
