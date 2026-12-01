@@ -4976,7 +4976,19 @@ async function loadSolcastForecast() {
         '<text x="' + nowX + '" y="' + (PAD_T-2) + '" font-size="8" fill="#6b7280" text-anchor="middle" font-family="monospace">now</text>' : '') +
       // Hour labels
       hourLabels +
+      // Invisible overlay rect to capture mouse events
+      '<rect id="solar-chart-overlay" x="' + PAD_L + '" y="' + PAD_T + '" width="' + chartW + '" height="' + chartH + '" fill="transparent" style="cursor:crosshair;"/>' +
+      // Hover elements (hidden initially)
+      '<line id="solar-hover-line" x1="0" y1="' + PAD_T + '" x2="0" y2="' + (PAD_T+chartH) + '" stroke="#374151" stroke-width="1" stroke-dasharray="3,2" opacity="0"/>' +
+      '<circle id="solar-hover-dot" cx="0" cy="0" r="4" fill="#f59e0b" stroke="#fff" stroke-width="2" opacity="0"/>' +
       '</svg>';
+
+    // Store forecast data for hover handler
+    window._solcastDayPeriods  = dayPeriods;
+    window._solcastDayStart    = dayStart;
+    window._solcastDaySpan     = daySpan;
+    window._solcastPeakKw      = peakKw;
+    window._solcastChartBounds = { W: W, H: H, PAD_L: PAD_L, PAD_T: PAD_T, chartW: chartW, chartH: chartH };
 
     var skipNote = autoSolarSkipEnabled
       ? (avg2h >= autoSolarSkipThreshold
@@ -4986,8 +4998,65 @@ async function loadSolcastForecast() {
 
     el.innerHTML =
       '<div style="font-family:var(--mono);font-size:9px;letter-spacing:0.08em;color:var(--text3);text-transform:uppercase;margin-bottom:4px;">Today\'s solar forecast · updated ' + ageMin + 'min ago</div>' +
+      '<div style="position:relative;">' +
       svg +
+      '<div id="solar-hover-tooltip" style="display:none;position:absolute;background:#1f2937;color:#f9fafb;font-family:var(--mono);font-size:11px;padding:6px 9px;border-radius:6px;pointer-events:none;white-space:nowrap;z-index:10;box-shadow:0 2px 8px rgba(0,0,0,0.2);"></div>' +
+      '</div>' +
       '<div style="font-family:var(--mono);font-size:10px;margin-top:4px;">' + skipNote + '</div>';
+
+    // Wire up hover interactivity
+    var overlay = document.getElementById('solar-chart-overlay');
+    var svgEl   = overlay && overlay.closest('svg');
+    var tooltip = document.getElementById('solar-hover-tooltip');
+    var hLine   = document.getElementById('solar-hover-line');
+    var hDot    = document.getElementById('solar-hover-dot');
+
+    if (overlay && svgEl && tooltip) {
+      overlay.addEventListener('mousemove', function(e) {
+        var b    = svgEl.getBoundingClientRect();
+        var b2   = window._solcastChartBounds;
+        var xPct = (e.clientX - b.left) / b.width;
+        var svgX = xPct * b2.W;
+        var chartFrac = (svgX - b2.PAD_L) / b2.chartW;
+        if (chartFrac < 0 || chartFrac > 1) return;
+
+        // Find nearest period
+        var t = window._solcastDayStart + chartFrac * window._solcastDaySpan;
+        var periods = window._solcastDayPeriods || [];
+        var nearest = periods.reduce(function(a, f) {
+          return Math.abs(new Date(f.period_end).getTime() - t) < Math.abs(new Date(a.period_end).getTime() - t) ? f : a;
+        }, periods[0]);
+        if (!nearest) return;
+
+        var kw   = nearest.pv_estimate || 0;
+        var kw10 = nearest.pv_estimate10 != null ? nearest.pv_estimate10.toFixed(1) : null;
+        var kw90 = nearest.pv_estimate90 != null ? nearest.pv_estimate90.toFixed(1) : null;
+        var tBris = new Date(new Date(nearest.period_end).getTime()).toLocaleString('en-AU', { hour:'2-digit', minute:'2-digit', timeZone:'Australia/Brisbane' });
+        var dotSvgX = b2.PAD_L + ((new Date(nearest.period_end).getTime() - window._solcastDayStart) / window._solcastDaySpan) * b2.chartW;
+        var dotSvgY = b2.PAD_T + b2.chartH - (kw / (window._solcastPeakKw || 1)) * b2.chartH;
+        var dotY    = (dotSvgY / b2.H) * b.height;
+        var dotX    = (dotSvgX / b2.W) * b.width;
+
+        if (hLine) { hLine.setAttribute('x1', dotSvgX); hLine.setAttribute('x2', dotSvgX); hLine.setAttribute('opacity', '0.6'); }
+        if (hDot)  { hDot.setAttribute('cx', dotSvgX); hDot.setAttribute('cy', dotSvgY); hDot.setAttribute('opacity', '1'); }
+
+        var tip = tBris + ' — ' + kw.toFixed(2) + ' kW';
+        if (kw10 && kw90) tip += '<br><span style="color:#9ca3af;font-size:10px;">Range: ' + kw10 + '–' + kw90 + ' kW</span>';
+        tooltip.innerHTML = tip;
+        tooltip.style.display = 'block';
+        // Position tooltip above dot, avoid right edge
+        var tipLeft = dotX - tooltip.offsetWidth / 2;
+        if (tipLeft < 0) tipLeft = 4;
+        if (tipLeft + tooltip.offsetWidth > b.width) tipLeft = b.width - tooltip.offsetWidth - 4;
+        tooltip.style.left = tipLeft + 'px';
+        tooltip.style.top  = Math.max(0, dotY - tooltip.offsetHeight - 8) + 'px';
+      });
+      overlay.addEventListener('mouseleave', function() {
+        tooltip.style.display = 'none';
+        if (hLine) hLine.setAttribute('opacity', '0');
+        if (hDot)  hDot.setAttribute('opacity', '0');
+      });
+    }
   } catch(e) {
     if (el) el.innerHTML = '<span style="color:var(--text3)">Solar forecast unavailable</span>';
   }
