@@ -4349,35 +4349,64 @@ async function loadBattPriceChart() {
     var data = allData.find(function(d){ return d != null; });
     if (!data) return;
 
-    var now     = Date.now();
-    var future  = data.filter(function(r) {
+    var now = Date.now();
+    var future = data.filter(function(r) {
       var ts = r.intervalEnd || r.intervalDatetime || '';
       return new Date(ts).getTime() >= now - 300000;
     }).slice(0, 144); // 12 hours @ 5-min
 
-    var labels = future.map(function(r) {
-      var ts = r.intervalEnd || r.intervalDatetime || '';
-      return new Date(ts).toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'});
+    // Aggregate into hourly buckets
+    var hourMap = {};
+    future.forEach(function(r) {
+      var ts   = r.intervalEnd || r.intervalDatetime || '';
+      var d    = new Date(ts);
+      var hKey = d.toLocaleString('en-AU', { hour:'2-digit', minute:'2-digit', hour12:true, timeZone:'Australia/Brisbane' }).replace(':00','').trim();
+      // Round to hour start
+      var hd   = new Date(d);
+      hd.setMinutes(0, 0, 0);
+      var hLabel = hd.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true, timeZone:'Australia/Brisbane' });
+      if (!hourMap[hLabel]) hourMap[hLabel] = { costs:[], earn:[], order: hd.getTime() };
+      var c = parseFloat(r.costsAllVarRate);
+      var e = parseFloat(r.earningsAllVarRate);
+      if (!isNaN(c)) hourMap[hLabel].costs.push(c);
+      if (!isNaN(e)) hourMap[hLabel].earn.push(e);
     });
-    var costs  = future.map(function(r) { return parseFloat(r.costsAllVarRate) || null; });
-    var earn   = future.map(function(r) { return parseFloat(r.earningsAllVarRate) || null; });
+
+    var hours = Object.keys(hourMap).sort(function(a,b){ return hourMap[a].order - hourMap[b].order; });
+    var labels = hours;
+    var costs  = hours.map(function(h){ var v=hourMap[h].costs; return v.length ? +(v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2) : null; });
+    var earn   = hours.map(function(h){ var v=hourMap[h].earn;  return v.length ? +(v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2) : null; });
 
     if (_battPriceChart) _battPriceChart.destroy();
     _battPriceChart = new Chart(canvas, {
-      type: 'line',
+      type: 'bar',
       data: {
         labels: labels,
         datasets: [
-          { label:'Buy c/kWh', data: costs, borderColor:'#ef4444', backgroundColor:'rgba(239,68,68,0.08)', fill:true, tension:0.3, pointRadius:0, borderWidth:1.5 },
-          { label:'Sell c/kWh', data: earn,  borderColor:'#10b981', backgroundColor:'rgba(16,185,129,0.08)', fill:true, tension:0.3, pointRadius:0, borderWidth:1.5 }
+          { label:'Buy c/kWh',  data: costs, backgroundColor: costs.map(function(v){ return v !== null && v <= autoRuleThreshold ? 'rgba(16,185,129,0.75)' : 'rgba(239,68,68,0.7)'; }), borderRadius:3, borderSkipped:false },
+          { label:'Sell c/kWh', data: earn,  backgroundColor:'rgba(139,92,246,0.65)', borderRadius:3, borderSkipped:false }
         ]
       },
       options: {
         responsive:true, maintainAspectRatio:false,
-        plugins:{ legend:{ labels:{ font:{ size:10 }, boxWidth:12 } } },
+        interaction:{ mode:'index', intersect:false },
+        plugins:{
+          legend:{ labels:{ font:{size:10}, boxWidth:12 } },
+          tooltip:{
+            callbacks:{
+              label: function(ctx) {
+                if (ctx.parsed.y === null) return null;
+                var suffix = ctx.datasetIndex === 0
+                  ? (ctx.parsed.y <= autoRuleThreshold ? ' ✓ cheap' : '')
+                  : (ctx.parsed.y >= autoSellThreshold ? ' ✓ sell' : '');
+                return ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(2) + ' c/kWh' + suffix;
+              }
+            }
+          }
+        },
         scales:{
-          x:{ ticks:{ maxTicksLimit:8, font:{size:9} }, grid:{display:false} },
-          y:{ ticks:{ font:{size:9} }, grid:{ color:'rgba(0,0,0,0.05)' } }
+          x:{ ticks:{ font:{size:9}, maxRotation:0 }, grid:{display:false} },
+          y:{ ticks:{ font:{size:9}, callback:function(v){ return v+'c'; } }, grid:{ color:'rgba(0,0,0,0.05)' } }
         }
       }
     });
