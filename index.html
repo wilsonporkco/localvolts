@@ -1061,7 +1061,10 @@ body { font-family: var(--font); background: var(--bg); color: var(--text); min-
             </div>
 
             <!-- Last checked -->
-            <div style="font-family:var(--mono);font-size:10px;color:var(--text3);" id="rule-last-check"></div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div style="font-family:var(--mono);font-size:10px;color:var(--text3);" id="rule-last-check"></div>
+              <button id="batt-run-now-btn" class="btn btn-ghost" style="font-size:11px;padding:4px 10px;" onclick="runBatteryAutoNow()">▶ Run now</button>
+            </div>
 
             <!-- Automation log (populated from Supabase batt_auto_log) -->
             <div id="auto-log-block" style="display:none;margin-top:12px;padding:10px 12px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;">
@@ -4848,6 +4851,20 @@ function renderRuleUI() {
 function updateRuleThresholdDisplay() {
   var el = document.getElementById('rule-threshold-display');
   if (el) el.innerHTML = 'Buy ≤ ' + autoRuleThreshold.toFixed(1) + ' c/kWh<br>Sell ≥ ' + autoSellThreshold.toFixed(1) + ' c/kWh';
+}
+
+async function runBatteryAutoNow() {
+  var btn = document.getElementById('batt-run-now-btn');
+  if (btn) { btn.textContent = '⏳ Running…'; btn.disabled = true; }
+  try {
+    await fetch('/.netlify/functions/battery-auto', { method: 'GET' });
+    // Wait a moment for Supabase to update, then reload the log + forecast
+    await new Promise(function(r){ setTimeout(r, 2000); });
+    await loadAutoLog();
+    await loadSolcastForecast();
+    checkAutoRule();
+  } catch(e) {}
+  if (btn) { btn.textContent = '▶ Run now'; btn.disabled = false; }
 }
 
 // ── Solcast solar forecast ────────────────────────────────────────────────────
