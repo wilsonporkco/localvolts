@@ -906,8 +906,14 @@ body { font-family: var(--font); background: var(--bg); color: var(--text); min-
           <!-- Price forecast + SOC history charts -->
           <div class="two-charts" style="margin-top:14px;">
             <div class="chart-card">
-              <div class="chart-title" style="margin-bottom:10px;">Price Forecast — Next 12 Hours</div>
-              <div style="height:160px;"><canvas id="batt-price-chart"></canvas></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+                <div class="chart-title">Price Forecast — Next 12 Hours</div>
+                <div style="display:flex;gap:12px;font-family:var(--mono);font-size:10px;color:var(--text3);">
+                  <span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;background:#fc8181;display:inline-block;border-radius:2px;"></span>Import cost rate</span>
+                  <span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;background:#b794f4;display:inline-block;border-radius:2px;border-top:1px dashed #b794f4;"></span>Export earn rate</span>
+                </div>
+              </div>
+              <div style="height:150px;"><canvas id="batt-price-chart"></canvas></div>
             </div>
             <div class="chart-card">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
@@ -4349,67 +4355,40 @@ async function loadBattPriceChart() {
     var data = allData.find(function(d){ return d != null; });
     if (!data) return;
 
-    var now = Date.now();
+    var now    = Date.now();
     var future = data.filter(function(r) {
       var ts = r.intervalEnd || r.intervalDatetime || '';
       return new Date(ts).getTime() >= now - 300000;
     }).slice(0, 144); // 12 hours @ 5-min
 
-    // Aggregate into hourly buckets
-    var hourMap = {};
-    future.forEach(function(r) {
-      var ts   = r.intervalEnd || r.intervalDatetime || '';
-      var d    = new Date(ts);
-      var hKey = d.toLocaleString('en-AU', { hour:'2-digit', minute:'2-digit', hour12:true, timeZone:'Australia/Brisbane' }).replace(':00','').trim();
-      // Round to hour start
-      var hd   = new Date(d);
-      hd.setMinutes(0, 0, 0);
-      var hLabel = hd.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true, timeZone:'Australia/Brisbane' });
-      if (!hourMap[hLabel]) hourMap[hLabel] = { costs:[], earn:[], order: hd.getTime() };
-      var c = parseFloat(r.costsAllVarRate);
-      var e = parseFloat(r.earningsAllVarRate);
-      if (!isNaN(c)) hourMap[hLabel].costs.push(c);
-      if (!isNaN(e)) hourMap[hLabel].earn.push(e);
+    var labels = future.map(function(r) {
+      var ts = r.intervalEnd || r.intervalDatetime || '';
+      return new Date(ts).toLocaleTimeString('en-AU', { hour:'2-digit', minute:'2-digit', timeZone:'Australia/Brisbane' });
     });
+    var costs = future.map(function(r) { var v=parseFloat(r.costsAllVarRate);    return isNaN(v)?null:v; });
+    var earn  = future.map(function(r) { var v=parseFloat(r.earningsAllVarRate); return isNaN(v)?null:v; });
 
-    var hours = Object.keys(hourMap).sort(function(a,b){ return hourMap[a].order - hourMap[b].order; });
-    var labels = hours;
-    var costs  = hours.map(function(h){ var v=hourMap[h].costs; return v.length ? +(v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2) : null; });
-    var earn   = hours.map(function(h){ var v=hourMap[h].earn;  return v.length ? +(v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2) : null; });
-
-    if (_battPriceChart) _battPriceChart.destroy();
-    _battPriceChart = new Chart(canvas, {
-      type: 'bar',
-      data: {
-        labels: labels,
-        datasets: [
-          { label:'Buy c/kWh',  data: costs, backgroundColor: costs.map(function(v){ return v !== null && v <= autoRuleThreshold ? 'rgba(16,185,129,0.75)' : 'rgba(239,68,68,0.7)'; }), borderRadius:3, borderSkipped:false },
-          { label:'Sell c/kWh', data: earn,  backgroundColor:'rgba(139,92,246,0.65)', borderRadius:3, borderSkipped:false }
-        ]
-      },
-      options: {
-        responsive:true, maintainAspectRatio:false,
-        interaction:{ mode:'index', intersect:false },
-        plugins:{
-          legend:{ labels:{ font:{size:10}, boxWidth:12 } },
-          tooltip:{
-            callbacks:{
-              label: function(ctx) {
-                if (ctx.parsed.y === null) return null;
-                var suffix = ctx.datasetIndex === 0
-                  ? (ctx.parsed.y <= autoRuleThreshold ? ' ✓ cheap' : '')
-                  : (ctx.parsed.y >= autoSellThreshold ? ' ✓ sell' : '');
-                return ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(2) + ' c/kWh' + suffix;
-              }
-            }
-          }
-        },
-        scales:{
-          x:{ ticks:{ font:{size:9}, maxRotation:0 }, grid:{display:false} },
-          y:{ ticks:{ font:{size:9}, callback:function(v){ return v+'c'; } }, grid:{ color:'rgba(0,0,0,0.05)' } }
+    if (_battPriceChart) { _battPriceChart.destroy(); _battPriceChart = null; }
+    mkChart('batt-price-chart', 'battPrice', 'line', labels, [
+      { label:'Import cost rate', data:costs, yAxisID:'y',  borderColor:'#fc8181', backgroundColor:'rgba(252,129,129,0.06)', fill:true, tension:0.3, pointRadius:0, borderWidth:1.5, spanGaps:true },
+      { label:'Export earn rate', data:earn,  yAxisID:'y1', borderColor:'#b794f4', backgroundColor:'rgba(183,148,244,0.08)', fill:true, tension:0.3, pointRadius:0, borderWidth:1.5, borderDash:[4,3], spanGaps:true }
+    ], {
+      yCb:  function(v){ return v.toFixed(1)+'c'; },
+      y1Cb: function(v){ return v.toFixed(1)+'c'; },
+      y1SuggestedMin: 0,
+      tooltipCbs: {
+        title: function(items){ return items[0].label + ' AEST'; },
+        label: function(ctx) {
+          if (ctx.parsed.y === null) return null;
+          var v = ctx.parsed.y.toFixed(2) + ' c/kWh';
+          if (ctx.datasetIndex === 0 && ctx.parsed.y <= autoRuleThreshold) v += ' ✓ cheap';
+          if (ctx.datasetIndex === 1 && ctx.parsed.y < 0) v += ' △ negative';
+          if (ctx.datasetIndex === 1 && ctx.parsed.y >= autoSellThreshold) v += ' ✓ sell';
+          return ctx.dataset.label + ': ' + v;
         }
       }
     });
+    _battPriceChart = charts['battPrice'] || null;
   } catch(e) { console.log('batt price chart error:', e.message); }
 }
 
