@@ -191,6 +191,70 @@ async function consumerSetMode(operationMode) {
   return json;
 }
 
+// ── Solcast solar forecast ────────────────────────────────────────────────────
+const SOLCAST_API_KEY     = process.env.SOLCAST_API_KEY;
+const SOLCAST_RESOURCE_ID = process.env.SOLCAST_RESOURCE_ID || '912e-7f52-3ffe-f8cf';
+const SOLCAST_CACHE_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour during daylight — 10 calls/day on free tier
+const SOLCAST_DAY_START_H = 6;  // 6am Brisbane (AEST = UTC+10)
+const SOLCAST_DAY_END_H   = 16; // 4pm Brisbane
+
+function isBrisbaneDaytime(now) {
+  // Queensland never observes DST — always UTC+10
+  const brisHour = new Date(now + 10 * 60 * 60 * 1000).getUTCHours();
+  return brisHour >= SOLCAST_DAY_START_H && brisHour < SOLCAST_DAY_END_H;
+}
+
+// Returns avg pv_estimate (kW) over the next 2 hours, or null if unavailable.
+// Only fetches from Solcast during daylight hours (6am–4pm Brisbane) once per hour.
+// Outside daylight, returns the last cached value without making an API call.
+async function getSolcastForecast() {
+  if (!SOLCAST_API_KEY) return null;
+
+  let cache = null;
+  try { cache = await sbGet('solcast_cache'); } catch(e) {}
+  const now = Date.now();
+  const cacheAge = cache && cache.fetchedAt ? (now - new Date(cache.fetchedAt).getTime()) : Infinity;
+  const cacheValid = cacheAge < SOLCAST_CACHE_MAX_AGE_MS;
+
+  // Outside daylight hours — always use cache (no API call)
+  if (!isBrisbaneDaytime(now)) {
+    return cache ? calcAvg2h(cache.forecasts, now) : null;
+  }
+
+  // During daylight — use cache if still fresh
+  if (cacheValid) return calcAvg2h(cache.forecasts, now);
+
+  // Cache stale — fetch fresh from Solcast
+  try {
+    const url = `https://api.solcast.com.au/rooftop_sites/${SOLCAST_RESOURCE_ID}/forecasts?format=json&hours=24`;
+    const res  = await fetch(url, { headers: { Authorization: `Bearer ${SOLCAST_API_KEY}` } });
+    if (!res.ok) {
+      console.log(`[battery-auto] Solcast API returned ${res.status}`);
+      return cache ? calcAvg2h(cache.forecasts, now) : null;
+    }
+    const json = await res.json();
+    const forecasts = json.forecasts || [];
+    if (forecasts.length) {
+      await sbSet('solcast_cache', { fetchedAt: new Date().toISOString(), forecasts });
+      console.log(`[battery-auto] Solcast forecast updated (${forecasts.length} periods)`);
+      return calcAvg2h(forecasts, now);
+    }
+  } catch(e) {
+    console.log('[battery-auto] Solcast fetch failed:', e.message);
+  }
+  return cache ? calcAvg2h(cache.forecasts, now) : null;
+}
+
+function calcAvg2h(forecasts, now) {
+  if (!forecasts || !forecasts.length) return null;
+  const upcoming = forecasts
+    .filter(f => new Date(f.period_end).getTime() > now)
+    .slice(0, 4); // next 4 × 30-min periods = 2 hours
+  if (!upcoming.length) return null;
+  const sum = upcoming.reduce((s, f) => s + (f.pv_estimate || 0), 0);
+  return sum / upcoming.length;
+}
+
 // ── LocalVolts price fetch ────────────────────────────────────────────────────
 // Returns { importPrice, exportPrice } both in c/kWh
 async function getLvPrices(nmi) {
@@ -221,13 +285,15 @@ exports.handler = async (event) => {
     const autoEnabled = rules && rules.enabled;
     // Note: we continue even when disabled so SOC/price history is always recorded
 
-    const threshold     = parseFloat((rules||{}).threshold     ?? 5);
-    const minSoc        = parseFloat((rules||{}).minSoc        ?? 15);
-    const maxSoc        = parseFloat((rules||{}).maxSoc        ?? 90);
-    const sellThreshold = parseFloat((rules||{}).sellThreshold ?? 20);
-    const sellMinSoc    = parseFloat((rules||{}).sellMinSoc    ?? 20);
-    const sellStopSoc   = parseFloat((rules||{}).sellStopSoc   ?? 20);
-    const sellEnabled   = (rules||{}).sellEnabled !== false;
+    const threshold          = parseFloat((rules||{}).threshold          ?? 5);
+    const minSoc             = parseFloat((rules||{}).minSoc             ?? 15);
+    const maxSoc             = parseFloat((rules||{}).maxSoc             ?? 90);
+    const sellThreshold      = parseFloat((rules||{}).sellThreshold      ?? 20);
+    const sellMinSoc         = parseFloat((rules||{}).sellMinSoc         ?? 20);
+    const sellStopSoc        = parseFloat((rules||{}).sellStopSoc        ?? 20);
+    const sellEnabled        = (rules||{}).sellEnabled !== false;
+    const solarSkipEnabled   = !!(rules||{}).solarSkipEnabled;
+    const solarSkipThreshold = parseFloat((rules||{}).solarSkipThreshold ?? 2);
 
     // 2 ── Identify NMI
     const systemId = (rules||{}).systemId || null;
@@ -276,12 +342,17 @@ exports.handler = async (event) => {
     // 4 ── Get current LocalVolts prices (always — needed for history)
     let importPrice = NaN, exportPrice = NaN;
     if (nmi) {
-      try { ({ importPrice, exportPrice } = await getLvPrices(nmi)); } catch(e) {}
+      try { ({ importPrice, exportPrice } = await getLvPrices(nmi)); } catch(e) { logEntry.error = e.message; }
     }
-    logEntry.price        = importPrice;
-    logEntry.exportPrice  = exportPrice;
-    logEntry.threshold    = threshold;
+    logEntry.price         = importPrice;
+    logEntry.exportPrice   = exportPrice;
+    logEntry.threshold     = threshold;
     logEntry.sellThreshold = sellThreshold;
+
+    // 4b ── Fetch solar forecast (cached — max 1 Solcast API call per 3 hours)
+    let solarForecastKw = null;
+    try { solarForecastKw = await getSolcastForecast(); } catch(e) {}
+    logEntry.solarForecastKw = solarForecastKw;
 
     // 5 ── Mode control — only when auto is enabled and we have NMI + valid SOC
     if (!autoEnabled) {
@@ -293,16 +364,21 @@ exports.handler = async (event) => {
       logEntry.reason = 'Could not read SOC from energyFlow response';
       logEntry.error  = 'soc_unavailable';
     } else {
-      const isCheap    = importPrice <= threshold;
-      const socTooHigh = soc >= maxSoc;
-      const socTooLow  = soc <= minSoc;
-      const canSell    = !isNaN(exportPrice) && exportPrice >= sellThreshold && soc > sellMinSoc;
-      const sellFloor  = soc <= sellStopSoc;
+      const isCheap      = importPrice <= threshold;
+      const socTooHigh   = soc >= maxSoc;
+      const socTooLow    = soc <= minSoc;
+      const canSell      = !isNaN(exportPrice) && exportPrice >= sellThreshold && soc > sellMinSoc;
+      const sellFloor    = soc <= sellStopSoc;
+      const solarSkipping = solarSkipEnabled && solarForecastKw !== null && solarForecastKw >= solarSkipThreshold;
 
       if (sellEnabled && canSell && !sellFloor) {
         logEntry.action = 'feed_in';
         logEntry.reason = `Export ${exportPrice.toFixed(2)} c/kWh ≥ sell threshold ${sellThreshold} c/kWh, SOC ${soc.toFixed(1)}% > floor ${sellMinSoc}%`;
         logEntry.cmdResult = await consumerSetMode(5);
+
+      } else if (solarSkipping && isCheap) {
+        logEntry.action = 'self_consume';
+        logEntry.reason = `Solar skip: forecast ${solarForecastKw.toFixed(1)} kW ≥ ${solarSkipThreshold} kW — letting solar charge battery`;
 
       } else if (isCheap && !socTooHigh && !socTooLow) {
         logEntry.action = 'grid_charge';
