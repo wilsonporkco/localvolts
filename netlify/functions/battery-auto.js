@@ -186,6 +186,8 @@ async function consumerSetMode(operationMode) {
   });
   const json = await res.json();
   if (json.code !== 0 && json.code !== undefined) {
+    // Code 1000 = already in this mode — treat as success
+    if (json.code === 1000) return json;
     throw new Error(`Set mode failed (code ${json.code}): ${json.msg || 'unknown'}`);
   }
   return json;
@@ -256,15 +258,34 @@ function calcAvg2h(forecasts, now) {
 }
 
 // ── LocalVolts price fetch ────────────────────────────────────────────────────
-// Returns { importPrice, exportPrice } both in c/kWh
+// Returns { importPrice, exportPrice } both in c/kWh.
+// Tries all stored lv_accounts in parallel (same as apiFetch in the frontend)
+// so the right account's credentials are always used regardless of which NMI.
 async function getLvPrices(nmi) {
   if (!LV_PROXY_URL) throw new Error('LV_PROXY_URL env var not set');
-  const res  = await fetch(`${LV_PROXY_URL}?NMI=${encodeURIComponent(nmi)}`);
-  if (!res.ok) throw new Error(`LocalVolts proxy returned ${res.status}`);
-  const data = await res.json();
-  // Filter out error stubs (rows with no NMI field) — same fix as apiFetch deduplication
-  const rows = Array.isArray(data) ? data.filter(r => r.NMI) : [];
-  const row  = rows.find(r => r.NMI === nmi) || rows[0];
+
+  // Load all accounts from Supabase so we use the right credentials for this NMI
+  let accounts = [];
+  try {
+    const stored = await sbGet('lv_accounts');
+    if (Array.isArray(stored) && stored.length) accounts = stored;
+  } catch(e) {}
+  // Always include a default-credential attempt
+  if (!accounts.length) accounts = [{}];
+
+  // Query all accounts in parallel, pick the row that matches our NMI
+  const results = await Promise.allSettled(accounts.map(async acc => {
+    const qs = new URLSearchParams({ NMI: nmi });
+    if (acc.apikey)  qs.set('_apikey',  acc.apikey);
+    if (acc.partner) qs.set('_partner', acc.partner);
+    const res = await fetch(`${LV_PROXY_URL}?${qs}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rows = Array.isArray(data) ? data.filter(r => r.NMI) : [];
+    return rows.find(r => r.NMI === nmi) || null;
+  }));
+
+  const row = results.map(r => r.value).find(r => r && r.NMI === nmi);
   if (!row) throw new Error('No price data returned for NMI ' + nmi);
   const importPrice = parseFloat(row.costsAllVarRate);
   const exportPrice = parseFloat(row.earningsAllVarRate);
