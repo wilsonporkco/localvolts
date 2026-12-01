@@ -176,7 +176,7 @@ async function getConsumerStationId(cToken) {
   return id;
 }
 
-async function consumerSetMode(operationMode) {
+async function consumerSetMode(operationMode, _retry) {
   const cToken    = await getConsumerToken();
   const stationId = await getConsumerStationId(cToken);
   const res = await fetch(`${CBASE}/device/energy-profile/mode`, {
@@ -188,6 +188,12 @@ async function consumerSetMode(operationMode) {
   if (json.code !== 0 && json.code !== undefined) {
     // Code 1000 = already in this mode — treat as success
     if (json.code === 1000) return json;
+    // Code 2090 = token expired — clear cache and retry once
+    if (json.code === 2090 && !_retry) {
+      _consumerToken = null; _consumerExpiry = 0;
+      _consumerStationId = CONSUMER_STATION || null;
+      return consumerSetMode(operationMode, true);
+    }
     throw new Error(`Set mode failed (code ${json.code}): ${json.msg || 'unknown'}`);
   }
   return json;
@@ -291,6 +297,32 @@ async function getLvPrices(nmi) {
   const exportPrice = parseFloat(row.earningsAllVarRate);
   if (isNaN(importPrice)) throw new Error('price field unavailable');
   return { importPrice, exportPrice };
+}
+
+async function setGridChargeMode(_retry) {
+  const cTok     = await getConsumerToken();
+  const cStation = await getConsumerStationId(cTok);
+  const modesRes = await fetch(`${CBASE}/device/energy-profile/mode/all/${cStation}`, {
+    headers: { 'Authorization': `Bearer ${cTok}` }
+  });
+  const modesJson = await modesRes.json();
+  const profiles  = (modesJson.data && modesJson.data.energyProfileItems) || [];
+  const gcProfile = profiles.find(p => p.name && p.name.toLowerCase().replace(/\s/g,'') === 'gridcharge');
+  if (gcProfile) {
+    const res = await fetch(`${CBASE}/device/energy-profile/mode`, {
+      method: 'PUT',
+      headers: { 'Authorization': `Bearer ${cTok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stationId: cStation, operationMode: 9, profileId: gcProfile.profileId })
+    });
+    const json = await res.json();
+    if (json.code === 2090 && !_retry) {
+      _consumerToken = null; _consumerExpiry = 0; _consumerStationId = CONSUMER_STATION || null;
+      return setGridChargeMode(true);
+    }
+    return { result: json, profileId: gcProfile.profileId };
+  } else {
+    return { result: await consumerSetMode(2), fallback: true };
+  }
 }
 
 // ── Main handler ─────────────────────────────────────────────────────────────
@@ -404,25 +436,10 @@ exports.handler = async (event) => {
       } else if (isCheap && !socTooHigh && !socTooLow) {
         logEntry.action = 'grid_charge';
         logEntry.reason = `Import ${importPrice.toFixed(2)} c/kWh ≤ threshold ${threshold} c/kWh, SOC ${soc.toFixed(1)}% < max ${maxSoc}%`;
-        const cTok3     = await getConsumerToken();
-        const cStation3 = await getConsumerStationId(cTok3);
-        const modesRes  = await fetch(`${CBASE}/device/energy-profile/mode/all/${cStation3}`, {
-          headers: { 'Authorization': `Bearer ${cTok3}` }
-        });
-        const modesJson  = await modesRes.json();
-        const profiles   = (modesJson.data && modesJson.data.energyProfileItems) || [];
-        const gcProfile  = profiles.find(p => p.name && p.name.toLowerCase().replace(/\s/g,'') === 'gridcharge');
-        if (gcProfile) {
-          logEntry.cmdResult = await fetch(`${CBASE}/device/energy-profile/mode`, {
-            method: 'PUT',
-            headers: { 'Authorization': `Bearer ${cTok3}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ stationId: cStation3, operationMode: 9, profileId: gcProfile.profileId })
-          }).then(r => r.json());
-          logEntry.profileId = gcProfile.profileId;
-        } else {
-          logEntry.cmdResult = await consumerSetMode(2);
-          logEntry.reason += ' (GridCharge profile not found — used TOU fallback)';
-        }
+        const gcResult = await setGridChargeMode();
+        logEntry.cmdResult = gcResult.result;
+        if (gcResult.profileId) logEntry.profileId = gcResult.profileId;
+        if (gcResult.fallback)  logEntry.reason += ' (GridCharge profile not found — used TOU fallback)';
 
       } else {
         logEntry.action = 'self_consume';
