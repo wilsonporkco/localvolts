@@ -2111,6 +2111,7 @@ async function apiFetch(params) {
     if (!Array.isArray(rows)) return;
     rows.forEach(function(row) {
       var key = (row.NMI||row.nmi||'') + '|' + (row.intervalEnd||'');
+      if (key === '|') return; // skip stub error rows with no NMI or intervalEnd
       if (!seen[key]) { seen[key] = true; data.push(row); }
     });
   });
@@ -2397,7 +2398,10 @@ async function loadLive() {
     liveRawData = data;
     updateKnownNMIs(data);
     // When viewing all meters, sum up imports/exports across NMIs for metrics
-    var d=data[0];
+    // Find first interval matching the selected NMI (skip error stubs)
+    var d = nmi === '*'
+      ? data[0]
+      : (data.find(function(r){ return (r.NMI||r.nmi) === nmi && r.intervalEnd; }) || data[0]);
     if(nmi==='*' && data.length>1){
       // Find first actual/expected interval across all NMIs and sum energy
       var firstEnd=data[0].intervalEnd;
