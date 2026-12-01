@@ -4328,19 +4328,26 @@ async function loadBattPriceChart() {
   var canvas = document.getElementById('batt-price-chart');
   if (!canvas) return;
   try {
-    // Reuse AEMO forecast data if available, else fetch
-    var acc = lvAccounts[lvActiveIdx] || lvAccounts[0] || {};
     var nmi = '';
     try { var _br = await sbSettingsLoad('batt_rules'); if (_br && _br.nmi) nmi = _br.nmi; } catch(e){}
     if (!nmi) nmi = resolveBattNmi();
     if (!nmi) return;
 
-    var p = { NMI: nmi, from: new Date().toISOString().slice(0,10) };
-    if (acc.apikey)  p._apikey  = acc.apikey;
-    if (acc.partner) p._partner = acc.partner;
-    var res  = await fetch(PROXY + '?' + new URLSearchParams(p).toString());
-    var data = await res.json();
-    if (!Array.isArray(data)) return;
+    // Try all accounts in parallel to find one that has forecast data for this NMI
+    var accts = lvAccounts.length ? lvAccounts : [{}];
+    var allData = await Promise.all(accts.map(async function(acc) {
+      try {
+        var p = { NMI: nmi, from: new Date().toISOString().slice(0,10) };
+        if (acc.apikey)  p._apikey  = acc.apikey;
+        if (acc.partner) p._partner = acc.partner;
+        var r = await fetch(PROXY + '?' + new URLSearchParams(p).toString());
+        if (!r.ok) return null;
+        var d = await r.json();
+        return Array.isArray(d) && d.some(function(row){ return row.NMI === nmi; }) ? d : null;
+      } catch(e) { return null; }
+    }));
+    var data = allData.find(function(d){ return d != null; });
+    if (!data) return;
 
     var now     = Date.now();
     var future  = data.filter(function(r) {
